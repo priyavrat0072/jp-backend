@@ -8,7 +8,7 @@ const connectDB = async(): Promise<void> =>{
             throw new Error('Mongo Uri is not defined in .env file')
         }
         const conn = await mongoose.connect(mongoUri)
-        console.log(`MongoDB connected sucessfully`)
+        console.log(`MongoDB connected sucessfully in ts mode`)
     }catch(error){
         console.error(error)
         process.exit(1)
