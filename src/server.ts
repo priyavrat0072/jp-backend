@@ -2,6 +2,8 @@ import express, { Request, Response } from "express";
 import dotenv from "dotenv";
 import cors from "cors";
 import connectDB from "./config/db.js";
+import authRoutes from './routes/authRoutes.js'
+import { notFound,errorHandler } from "./middleware/errorMiddleware.js";
 
 dotenv.config();
 connectDB();
@@ -15,6 +17,11 @@ app.use(express.urlencoded({ extended: true }));
 app.get("/api/health", (_req: Request, res: Response) => {
   res.status(200).json({ success: true, message: "Job Portal API is running" });
 });
+
+app.use("/api/auth",authRoutes)
+
+app.use(notFound)
+app.use(errorHandler)
 
 const PORT = process.env.PORT || 8000;
 app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
