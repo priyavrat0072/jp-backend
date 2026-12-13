@@ -1,0 +1,27 @@
+import { Router } from "express";
+import {
+    getMyProfile,
+    updateProfile,
+    uploadAvatar,
+    uploadResume,
+    getUserById
+} from "../controllers/userController.js"
+
+import {protect , authorize} from "../middleware/authMiddleware.js"
+import { uploadImage , uploadResumeFile } from "../middleware/uploadMiddleware.js";
+
+const router = Router();
+
+router.get("/profile",protect , getMyProfile)
+router.put("/profile",protect, updateProfile)
+router.put("/avatar", protect , uploadImage.single("avatar"), uploadAvatar);
+router.put(
+    "/resume",
+    protect,
+    authorize("seeker"),
+    uploadResumeFile.single("resume"),
+    uploadResume
+);
+router.get("/:id",getUserById)
+
+export default router;

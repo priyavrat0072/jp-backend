@@ -2,7 +2,9 @@ import express, { Request, Response } from "express";
 import dotenv from "dotenv";
 import cors from "cors";
 import connectDB from "./config/db.js";
-import authRoutes from './routes/authRoutes.js'
+import authRoutes from "./routes/authRoutes.js"
+import userRoute from "./routes/userRoute.js"
+import companyRoutes from "./routes/companyRoutes.js"
 import { notFound,errorHandler } from "./middleware/errorMiddleware.js";
 
 dotenv.config();
@@ -19,6 +21,8 @@ app.get("/api/health", (_req: Request, res: Response) => {
 });
 
 app.use("/api/auth",authRoutes)
+app.use("/api/users", userRoute)
+app.use("/api/companies",companyRoutes)
 
 app.use(notFound)
 app.use(errorHandler)
