@@ -4,8 +4,8 @@ import Job from "../models/Job.js";
 import User from "../models/User.js";
 import { AppError } from "../middleware/errorMiddleware.js";
 import { uploadToCloudinary } from "../config/cloudinary.js";
-import {sendEmail} from "../utils/sendEmail.js"
-import { count } from "node:console";
+import sendEmail from "../utils/sendEmail.js"
+
 
 const VALID_APPLICATION_STATUSES : ApplicationStatus[] =[
   "applied",
@@ -59,12 +59,12 @@ export const applyToJob = async(
                 resourceType : "auto"
             })
             finalResumeUrl = uploaded.secure_url;
-        }
         // Save as default profile resume if seeker didn't have one yet
         if(!seeker.resumeUrl){
             seeker.resumeUrl = finalResumeUrl;
             await seeker.save()
         }
+    }
 
         if(!finalResumeUrl){
             throw new AppError("Please upload a PDF resume or add one to your profile before applying",400)
@@ -143,7 +143,7 @@ export const getJobApplications = async(
         const statusFilter = typeof req.query.status === "string" ? req.query.status.trim() : "";
         const job = await Job.findById(jobId)
         if(!job){
-            throw new AppError("Job not found",400)
+            throw new AppError("Job not found",404)
         }
         if(job.employer.toString() !== req.user?._id.toString()){
             throw new AppError("Not authorized to view application for this job",403)
@@ -152,7 +152,7 @@ export const getJobApplications = async(
         if(statusFilter && VALID_APPLICATION_STATUSES.includes(statusFilter as ApplicationStatus)){
             filter.status = statusFilter
         }
-        const application = await Application.find(filter)
+        const applications = await Application.find(filter)
         .populate(
             "applicant",
             "name email avatarUrl headline location skills experience education resumeUrl"
@@ -161,8 +161,8 @@ export const getJobApplications = async(
 
         res.status(200).json({
             success : true,
-            count : application.length,
-            application
+            count : applications.length,
+            applications
         })
     }catch(err){
         next(err)
@@ -172,14 +172,122 @@ export const getJobApplications = async(
 // @desc update an application's ATS status & email candidate via Brevo
 // @route PUT /api/applications/:id/status
 // @access Private (Employer owner only) 
-export const updateApplication = async(
+export const updateApplicationStatus = async(
     req : Request,
     res : Response,
     next : NextFunction
 ):Promise<void> =>{
     try{
+        const applicationId = getParams(req.params.id)
+        const {status} = req.body as {status ?: ApplicationStatus}
+
+        if(!status || !VALID_APPLICATION_STATUSES.includes(status)){
+            throw new AppError(`Invalid status. Must be one of: ${VALID_APPLICATION_STATUSES.join(", ")}`,
+        400)
+        }
+
+        const application = await Application.findById(applicationId)
+        .populate({
+            path:"job",
+            select : "title employer company",
+            populate:{
+                path : "company",
+                select : "name"
+            }
+        })
+        .populate("applicant","name email");
+        if(!application){
+            throw new AppError("Application not found",404)
+        }
+
+        const populatedJob = application.job as unknown as{
+            _id : string,
+            title : string,
+            employer : {toString() : string};
+            company :{name ?: string};
+        };
+
+        const populatedApplicant = application.applicant as unknown as{
+            _id : string,
+            name : string,
+            email : string
+        }
+
+        if(populatedJob.employer.toString() !== req.user?._id.toString()){
+            throw new AppError("Not Authorized to update this application status",403)
+        }
+        application.status = status;
+        await application.save()
+
+ // Send non-blocking Brevo status update email when moving past "applied"
+    if (status !== "applied" && populatedApplicant?.email) {
+      const companyName = populatedJob.company?.name || "the hiring team";
+      const statusLabels: Record<Exclude<ApplicationStatus, "applied">, string> =
+        {
+          shortlisted: "Shortlisted",
+          interview: "Moved to Interview Stage",
+          rejected: "Not Selected",
+          hired: "Hired / Offer Extended",
+        };
+
+      try {
+        await sendEmail({
+          to: populatedApplicant.email,
+          subject: `Application Update: ${populatedJob.title} at ${companyName}`,
+          html: `
+            <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1f2937;">
+              <h2>Application Status Update</h2>
+              <p>Hi ${populatedApplicant.name},</p>
+              <p>Your application for <strong>${populatedJob.title}</strong> at <strong>${companyName}</strong> has been updated to:</p>
+              <p style="display: inline-block; padding: 6px 12px; background: #f3f4f6; border-radius: 6px; font-weight: bold;">
+                ${statusLabels[status]}
+              </p>
+              <p>Log in to your Job Portal dashboard to view full details.</p>
+            </div>
+          `,
+        });
+      } catch (emailErr) {
+        console.error("Failed to send ATS status email via Brevo:", emailErr);
+      }
+    }
+        
+        res.status(200).json({
+            success : true,
+            message : `Application marked as ${status}`
+        })
 
     }catch(err){
+        next(err)
+    }
+}
+
+//  @desc Withdraw an application (Seeker only)
+//  @route DELETE /api/applications/:id
+//  @access Private (Seeker owner only)
+
+export const WithdrawApplication = async(
+    req: Request,
+    res : Response,
+    next : NextFunction
+) : Promise<void> =>{
+    try {
+        const applicationId = getParams(req.params.id);
+        const application = await Application.findById(applicationId);
+        if(!application){
+            throw new AppError("Application not found",404)
+        }
+        if(application.applicant.toString() !== req.user?._id.toString()){
+            throw new AppError("Not authorized to withdraw this application", 403)
+        }
+        if(application.status === "hired"){
+            throw new AppError("Cannot withdraw an application after being hired", 400)
+        }
+        await application.deleteOne();
+        res.status(200).json({
+            success : true,
+            message : "Application withdraw successfully"
+        })
+    } catch (err) {
         next(err)
     }
 }
