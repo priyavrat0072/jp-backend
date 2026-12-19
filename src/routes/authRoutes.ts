@@ -1,7 +1,7 @@
 import { Router } from "express";
 import {
     register,login,getMe,updatePassword,forgotPassword,resetPassword
-} from"../controllers/authController.js"
+}from"../controllers/authController.js"
 
 import {protect} from "../middleware/authMiddleware.js"
 
