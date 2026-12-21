@@ -6,8 +6,9 @@ export type UserRole = "seeker" | "employer"
 
 export interface IUser extends Document{
     name : string;
-    email : string,
+    email : string;
     password : string;
+    phone ?: string;
     role : UserRole;
     headline? : string;
     bio? : string;
@@ -17,6 +18,7 @@ export interface IUser extends Document{
     education? : string;
     avatarUrl? : string;
     resumeUrl? : string;
+    resumePublicId ?: string;
     company? : mongoose.Types.ObjectId;
     resetPasswordToken?: string;
     resetPasswordExpire?: Date;
@@ -51,6 +53,10 @@ const userSchema = new Schema<IUser>(
         enum : ["seeker","employer"],
         default : "seeker"
     },
+    phone:{
+        type:String,
+        trim : true
+    },
     headline : {type : String , trim : true },
     bio : {type:String , trim : true},
     location : {type :String , trim : true},
@@ -59,12 +65,13 @@ const userSchema = new Schema<IUser>(
     education: { type: String, trim: true },
     avatarUrl : {type : String},
     resumeUrl : {type : String},
+    resumePublicId:{type:String ,select:false, trim:true},
     company : {
         type : Schema.Types.ObjectId,
         ref : "Company"  
     },
-    resetPasswordToken : {type :String},
-    resetPasswordExpire : {type : Date}
+    resetPasswordToken : {type :String , select:false},
+    resetPasswordExpire : {type : Date , select:false}
 },{
     timestamps : true
 }
