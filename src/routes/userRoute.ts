@@ -4,7 +4,8 @@ import {
     updateProfile,
     uploadAvatar,
     uploadResume,
-    getUserById
+    getUserById,
+    deleteResume
 } from "../controllers/userController.js"
 
 import {protect , authorize} from "../middleware/authMiddleware.js"
@@ -22,6 +23,7 @@ router.put(
     uploadResumeFile.single("resume"),
     uploadResume
 );
+router.delete("/resume", protect, authorize("seeker"), deleteResume);
 router.get("/:id",getUserById)
 
 export default router;
