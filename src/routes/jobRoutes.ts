@@ -3,6 +3,7 @@ import {
     createJob,
     getAllJobs,
     getMyJobs,
+    getRecommendedJobs,
     getJobById,
     updateJob,
     deleteJob
@@ -14,6 +15,7 @@ const router = Router()
 router.get("/",getAllJobs)
 router.post("/",protect,authorize("employer"),createJob)
 router.get("/me",protect,authorize("employer"),getMyJobs)
+router.get("/recommendations", protect, authorize("seeker"), getRecommendedJobs);
 router.get("/:id",getJobById)
 router.put("/:id",protect,authorize("employer"),updateJob);
 router.delete("/:id",protect,authorize("employer"),deleteJob)

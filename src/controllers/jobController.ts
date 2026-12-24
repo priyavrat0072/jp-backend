@@ -2,6 +2,8 @@ import { Request , Response , NextFunction } from "express";
 import Job,{JobType , ExperienceLevel, JobStatus} from "../models/Job.js";
 import Company from "../models/Company.js";
 import { AppError } from "../middleware/errorMiddleware.js";
+import User from "../models/User.js";
+import Application from "../models/Application.js";
 
 
 const VALID_JOB_TYPES : JobType[] = [
@@ -20,7 +22,8 @@ const VALID_EXPERIENCE_LEVELS :ExperienceLevel[] = [
 ]
 
 const VALID_JOB_STATUSES : JobStatus[] = ["open","closed"]
-const  parseSrtingList = (value : string[] | string) : string[] =>{
+
+const  parseStringList = (value : string[] | string) : string[] =>{
     if(Array.isArray(value)){
         return value.map((item)=>String(item).trim()).filter(Boolean);
     }
@@ -29,6 +32,26 @@ const  parseSrtingList = (value : string[] | string) : string[] =>{
     .map((item)=>item.trim())
     .filter(Boolean)
 }
+
+const dedupeSkills = (skills: string[]): string[] => {
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const item of skills) {
+    const trimmed = item.trim();
+    const key = trimmed.toLowerCase();
+    if (trimmed && !seen.has(key)) {
+      seen.add(key);
+      unique.push(trimmed);
+    }
+  }
+  return unique;
+};
+
+const escapeRegex = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const getTimestamp = (value: unknown): number =>
+  value ? new Date(value as string | Date).getTime() : 0;
 
 // @desc Create a new job postig
 // @route POST /api/jobs
@@ -50,7 +73,7 @@ export const createJob = async(
             location,
             jobType,
             experienceLevel
-        } = req.body as{
+        } = (req.body ?? {}) as{
             title ?: string,
             description ?: string,
             requirements ?: string[] | string,
@@ -92,8 +115,8 @@ export const createJob = async(
             title : title.trim(),
             description : description.trim(),
             requirements:
-            requirements !== undefined ? parseSrtingList(requirements):[],
-            skills : skills !== undefined ? parseSrtingList(skills):[],
+            requirements !== undefined ? parseStringList(requirements):[],
+            skills : skills !== undefined ? parseStringList(skills):[],
             ...(salaryMin !== undefined && {salaryMin :Number(salaryMin)}),
             ...(salaryMax !== undefined && {salaryMax : Number(salaryMax)}),
             location : location.trim(),
@@ -133,20 +156,23 @@ export const getAllJobs = async(
         const skip = (page-1) * limit
 
         const filter:Record<string , unknown> = {}
-        if(status && status !== "all"){
-            filter.status = status
+        if (status !== "all") {
+            filter.status = VALID_JOB_STATUSES.includes(status as JobStatus)
+            ? status
+            : "open";
         }
 
         if (search) {
-            filter.$or = [
-                { title: { $regex: search, $options: "i" } },
-                { description: { $regex: search, $options: "i" } },
-                { skills: { $regex: search, $options: "i" } },
-            ];
+        const safeSearch = escapeRegex(search);
+        filter.$or = [
+            { title: { $regex: safeSearch, $options: "i" } },
+            { description: { $regex: safeSearch, $options: "i" } },
+            { skills: { $regex: safeSearch, $options: "i" } },
+        ];
         }
 
-        if(location){
-            filter.location = {$regex : location , $options : "i"}
+        if (location) {
+        filter.location = { $regex: escapeRegex(location), $options: "i" };
         }
 
         if(jobType && VALID_JOB_TYPES.includes(jobType as JobType)){
@@ -209,6 +235,109 @@ export const getMyJobs = async(
     }
 }
 
+// @desc Get skill-matched job recommendations for logged-in seeker
+// @route GET /api/jobs/recommendations
+// @access Private (Seeker only)
+export const getRecommendedJobs = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const limit = Math.min(20, Math.max(1, Number(req.query.limit) || 6));
+
+    const [seeker, appliedApplications] = await Promise.all([
+      User.findById(req.user?._id).select("skills location"),
+      Application.find({ applicant: req.user?._id }).select("job"),
+    ]);
+
+    if (!seeker) {
+      throw new AppError("User not found", 404);
+    }
+
+    const seekerSkills = dedupeSkills(seeker.skills || []);
+    if (seekerSkills.length === 0) {
+      res.status(200).json({
+        success: true,
+        count: 0,
+        hasSkills: false,
+        message: "Add skills to your profile to see personalized job matches.",
+        jobs: [],
+      });
+      return;
+    }
+
+    const seekerSkillSet = new Set(seekerSkills.map((s) => s.toLowerCase()));
+    const seekerLocation = (seeker.location || "").trim().toLowerCase();
+    const appliedJobIds = appliedApplications.map((app) => app.job);
+
+    const openJobs = await Job.find({
+      status: "open",
+      ...(appliedJobIds.length > 0 && { _id: { $nin: appliedJobIds } }),
+    })
+      .populate("company", "name logoUrl location industry")
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const recommended = openJobs
+      .map((job) => {
+        const jobSkills = dedupeSkills(job.skills || []);
+        const matchedSkills = jobSkills.filter((skill) =>
+          seekerSkillSet.has(skill.toLowerCase())
+        );
+
+        const matchScore =
+          jobSkills.length > 0
+            ? Math.round((matchedSkills.length / jobSkills.length) * 100)
+            : 0;
+
+        const jobLocation = (job.location || "").trim().toLowerCase();
+        const locationMatch = Boolean(
+          seekerLocation &&
+            jobLocation &&
+            (jobLocation.includes(seekerLocation) ||
+              seekerLocation.includes(jobLocation))
+        );
+
+        return {
+          ...job,
+          matchScore,
+          matchedSkills,
+          totalJobSkills: jobSkills.length,
+          locationMatch,
+        };
+      })
+      .filter((job) => job.matchedSkills.length > 0)
+      .sort((a, b) => {
+        if (b.matchScore !== a.matchScore) {
+          return b.matchScore - a.matchScore;
+        }
+        if (b.matchedSkills.length !== a.matchedSkills.length) {
+          return b.matchedSkills.length - a.matchedSkills.length;
+        }
+        if (a.locationMatch !== b.locationMatch) {
+          return Number(b.locationMatch) - Number(a.locationMatch);
+        }
+        return (
+          getTimestamp((b as { createdAt?: unknown }).createdAt) -
+          getTimestamp((a as { createdAt?: unknown }).createdAt)
+        );
+      })
+      .slice(0, limit);
+
+    res.status(200).json({
+      success: true,
+      count: recommended.length,
+      hasSkills: true,
+      jobs: recommended,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+
+
 //  @desc GET single job by Id
 //  @route GET /api/jobs/:id
 //  @access Public
@@ -269,7 +398,7 @@ export const updateJob = async(
       jobType,
       experienceLevel,
       status,
-    } = req.body as {
+    } = (req.body ?? {}) as {
       title?: string;
       description?: string;
       requirements?: string[] | string;
@@ -301,10 +430,10 @@ export const updateJob = async(
         job.location = location.trim()
     }
     if(requirements !== undefined){
-        job.requirements = parseSrtingList(requirements);
+        job.requirements = parseStringList(requirements);
     }
     if(skills !== undefined){
-        job.skills = parseSrtingList(skills)
+        job.skills = parseStringList(skills)
     }
 
     if(salaryMin !== undefined) job.salaryMin = Number(salaryMin)
@@ -314,7 +443,7 @@ export const updateJob = async(
         job.salaryMax !== undefined &&
         job.salaryMin > job.salaryMax
     ) {
-        throw new AppError("Minimun salary cannot exceed max salary",400)
+        throw new AppError("Minimum salary cannot exceed maximum salary", 400)
     }
 
     if(jobType !== undefined){
@@ -337,7 +466,7 @@ export const updateJob = async(
 
     if(status !== undefined){
         if(!VALID_JOB_STATUSES.includes(status)){
-            throw new AppError("Status must be either 'open' or 'closed",400)
+            throw new AppError("Status must be either 'open' or 'closed'", 400)
         }
         job.status = status
     }

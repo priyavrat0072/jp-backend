@@ -31,7 +31,7 @@ export const applyToJob = async(
 ) : Promise<void> =>{
     try {
         const jobId = getParams(req.params.jobId);
-        const {coverNote} = req.body as {coverNote ?:string}
+        const {coverNote} = (req.body ?? {}) as {coverNote ?:string}
         const job = await Job.findById(jobId);
         if(!job){
             throw new AppError("Job not found",404)
@@ -56,12 +56,14 @@ export const applyToJob = async(
             const uploaded =await uploadToCloudinary({
                 buffer : req.file.buffer,
                 folder : "job-portal/resumes",
-                resourceType : "auto"
+                resourceType : "auto",
+                originalName: req.file.originalname,
             })
             finalResumeUrl = uploaded.secure_url;
         // Save as default profile resume if seeker didn't have one yet
         if(!seeker.resumeUrl){
             seeker.resumeUrl = finalResumeUrl;
+            seeker.resumePublicId = uploaded.public_id;
             await seeker.save()
         }
     }
@@ -155,7 +157,7 @@ export const getJobApplications = async(
         const applications = await Application.find(filter)
         .populate(
             "applicant",
-            "name email avatarUrl headline location skills experience education resumeUrl"
+            "name email phone avatarUrl headline location skills experience education resumeUrl"
         )
         .sort({createdAt : -1})
 
@@ -179,7 +181,7 @@ export const updateApplicationStatus = async(
 ):Promise<void> =>{
     try{
         const applicationId = getParams(req.params.id)
-        const {status} = req.body as {status ?: ApplicationStatus}
+        const {status} = (req.body ?? {}) as {status ?: ApplicationStatus}
 
         if(!status || !VALID_APPLICATION_STATUSES.includes(status)){
             throw new AppError(`Invalid status. Must be one of: ${VALID_APPLICATION_STATUSES.join(", ")}`,
