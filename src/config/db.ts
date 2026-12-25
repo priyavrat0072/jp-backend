@@ -1,6 +1,7 @@
 // Mongo DB connection
 
 import mongoose from "mongoose";
+
 const connectDB = async(): Promise<void> =>{
     try{
         const mongoUri = process.env.MONGO_URI

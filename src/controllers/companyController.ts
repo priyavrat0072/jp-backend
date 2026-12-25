@@ -4,8 +4,11 @@ import User from "../models/User.js";
 import { AppError } from "../middleware/errorMiddleware.js";
 import { uploadToCloudinary } from "../config/cloudinary.js";
 
+const escapeRegex = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-//  @desc Create a comapny profile (one per employer)
+
+//  @desc Create a company profile (one per employer)
 //  @route POST /api/companies
 //  @access Private (Employer Only)
 
@@ -15,7 +18,7 @@ export const createCompany = async(
     next :NextFunction
 ): Promise<void> =>{
     try{
-        const {name , description ,website, location ,industry} = req.body as {
+        const {name , description ,website, location ,industry} = (req.body ?? {}) as {
             name ?: string,
             description ?: string,
             website ?: string,
@@ -23,7 +26,7 @@ export const createCompany = async(
             industry ?: string
         }
         if(!name || !name.trim()){
-            throw new AppError("Comapny name is required",400)
+            throw new AppError("Company name is required",400)
         }
         const existingCompany = await Company.findOne({owner : req.user?._id});
         if(existingCompany){
@@ -79,7 +82,7 @@ export const updateCompany = async(
     next : NextFunction
 ): Promise<void> =>{
     try{
-        const {name , description , website , location , industry} = req.body as{
+        const {name , description , website , location , industry} = (req.body ?? {}) as{
             name ?: string,
             description ?: string,
             website ?: string;
@@ -103,7 +106,7 @@ export const updateCompany = async(
             await company.save();
             res.status(200).json({
                 success : true,
-                message : "Comapny Updated successfully",
+                message : "Company Updated successfully",
                 company
             })
     }catch(err){
@@ -157,12 +160,12 @@ export const getAllCompanies = async(
         const search = typeof req.query.search === "string" ? req.query.search.trim() : ""
         const industry = typeof req.query.industry === "string" ? req.query.industry.trim() : ""
         const filter : Record<string , unknown> ={}
-        if(search){
-            filter.name = {$regex : search , $options : "i"}
-        }
-        if(industry){
-            filter.industry = {$regex : industry, $options : "i"}
-        }
+        if (search) {
+            filter.name = { $regex: escapeRegex(search), $options: "i" };
+            }
+        if (industry) {
+            filter.industry = { $regex: escapeRegex(industry), $options: "i" };
+            }
         const companies = await Company.find(filter).sort({createdAt : -1})
         res.status(200).json({
             success : true,
